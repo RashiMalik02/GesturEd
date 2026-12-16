@@ -5,7 +5,8 @@ import mediapipe as mp
 import math
 
 class HandTracker:
-    def __init__(self, mode=False, max_hands=1, detection_confidence=0.5, tracking_confidence=0.5):
+    def __init__(self, mode=False, max_hands=1, detection_confidence=0.5, tracking_confidence=0.5,
+                 model_complexity=0):
         self.mode = mode
         self.max_hands = max_hands
         self.detection_confidence = detection_confidence
@@ -17,6 +18,11 @@ class HandTracker:
         self.hands = self.mp_hands.Hands(
             static_image_mode=self.mode,
             max_num_hands=self.max_hands,
+            # 0 = lite landmark model. MediaPipe is ~85% of the per-frame cost
+            # on the server, and the tilt angle only needs the wrist and middle
+            # fingertip, so the lite model is accurate enough and noticeably
+            # cheaper on small cloud CPUs.
+            model_complexity=model_complexity,
             min_detection_confidence=self.detection_confidence,
             min_tracking_confidence=self.tracking_confidence
         )

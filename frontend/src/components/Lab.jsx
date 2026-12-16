@@ -134,6 +134,7 @@ const s = {
   wDot:          (c) => ({ width: '10px', height: '10px', borderRadius: '50%', background: c, opacity: 0.7 }),
   wTitle:        { marginLeft: 'auto', fontSize: '0.62rem', fontFamily: 'var(--mono)', color: 'var(--text-muted)', letterSpacing: '0.12em', textTransform: 'uppercase' },
   canvas:        { display: 'block', width: '100%', minHeight: '280px', background: '#000' },
+  notice:        { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '2rem', textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'var(--mono)', fontSize: '0.85rem', lineHeight: 1.6, background: 'rgba(0,0,0,0.55)' },
 
   // Reaction hint panel — shown as soon as a chemical is selected
   hintPanel:     (color) => ({
@@ -200,6 +201,8 @@ export default function Lab() {
   const [revealData,   setRevealData]   = useState(null);
   const [reactionType, setReactionType] = useState(null);
   const [wsStatus,     setWsStatus]     = useState('connecting');
+  // Plain-language explanation shown over the feed when the lab can't run yet.
+  const [notice,       setNotice]       = useState('Allow camera access in your browser to start the lab.');
 
   // Keep refs in sync with state.
   useEffect(() => { reactionTypeRef.current = reactionType; }, [reactionType]);
@@ -226,6 +229,7 @@ export default function Lab() {
         audio: false,
       });
       streamRef.current = stream;
+      setNotice('Connecting to the lab server…');
 
       const video = videoRef.current;
       video.srcObject = stream;
@@ -275,6 +279,7 @@ export default function Lab() {
       ws.onopen = () => {
         wsReady.current = true;
         setWsStatus('live');
+        setNotice(null);
 
         // Push current reaction type and chemical into the consumer immediately.
         const rt = reactionTypeRef.current;
@@ -312,11 +317,28 @@ export default function Lab() {
       };
 
       ws.onerror = () => setWsStatus('error');
-      ws.onclose = () => { wsReady.current = false; setWsStatus('error'); };
+      ws.onclose = (evt) => {
+        wsReady.current = false;
+        setWsStatus('error');
+        if (evt.code === 4403) {
+          setNotice('The lab is in use by another student right now. Go back and try again in a few seconds.');
+        } else if (!stopCalled.current) {
+          setNotice('Lost connection to the lab server. Go back and start the experiment again.');
+        }
+      };
 
     } catch (err) {
       console.error('Camera / WebSocket error:', err);
       setWsStatus('error');
+      if (err?.name === 'NotAllowedError') {
+        setNotice('Camera access is blocked. Click the camera icon in the address bar, allow access, then reload this page.');
+      } else if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') {
+        setNotice('No webcam was found. Connect a camera and reload this page.');
+      } else if (err?.name === 'NotReadableError') {
+        setNotice('Your camera is being used by another app (Zoom, Meet, FaceTime…). Close it and reload.');
+      } else {
+        setNotice('Could not start the camera. Reload the page to try again.');
+      }
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -396,7 +418,7 @@ export default function Lab() {
   useEffect(() => {
     const onUnload = () =>
       navigator.sendBeacon(
-        '/api/reactions/stop/',
+        `${import.meta.env.VITE_API_URL || '/api'}/reactions/stop/`,
         new Blob([JSON.stringify({})], { type: 'application/json' }),
       );
     window.addEventListener('beforeunload', onUnload);
@@ -463,7 +485,12 @@ export default function Lab() {
             {activeId ? `// loaded: ${activeId}` : '// webcam feed — select a substance'}
           </span>
         </div>
-        <canvas ref={canvasRef} width={FRAME_W} height={FRAME_H} style={s.canvas} />
+        <div style={{ position: 'relative' }}>
+          <canvas ref={canvasRef} width={FRAME_W} height={FRAME_H} style={s.canvas} />
+          {notice && (
+            <div style={s.notice} role="status">{notice}</div>
+          )}
+        </div>
       </div>
 
       {/* ── Reaction hint panel ──────────────────────────────────────────────

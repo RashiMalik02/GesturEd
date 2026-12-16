@@ -6,7 +6,10 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from . import stream_state
-from .stream_state import state, CHEMICALS, set_chemical, set_reaction, reset_session
+from .stream_state import (
+    state, CHEMICALS, set_chemical, set_reaction, reset_session,
+    is_locked_for, touch_heartbeat,
+)
 from .opencv_handler import start_lab, stop_lab
 
 LAB_BUSY_MSG = "The lab is currently in use by another student."
@@ -19,11 +22,7 @@ def _get_session_key(request):
 
 
 def _is_lab_locked_for(requester: str) -> bool:
-    return (
-        state.get("running", False)
-        and state.get("owner") is not None
-        and state.get("owner") != requester
-    )
+    return is_locked_for(requester)
 
 
 @api_view(['POST'])
@@ -139,8 +138,7 @@ def status_view(request):
     """
     requester = _get_session_key(request)
 
-    if requester == state.get("owner"):
-        state["last_heartbeat"] = time.time()
+    touch_heartbeat(requester)
 
     chemical_id   = state.get("chemical_id")
     chemical_meta = None
