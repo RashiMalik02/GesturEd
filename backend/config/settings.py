@@ -6,6 +6,14 @@ import os
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Load backend/.env into the environment (real env vars still take precedence).
+# Optional dependency — production platforms set env vars directly.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(BASE_DIR / '.env')
+except ImportError:
+    pass
+
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY')
 
 DEBUG = os.getenv('DEBUG', 'False') == 'True'
@@ -38,6 +46,7 @@ MIDDLEWARE = [
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
+    'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
@@ -173,11 +182,25 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS    = list(default_headers) + ['ngrok-skip-browser-warning']
 
 CSRF_TRUSTED_ORIGINS = _all_origins
+CSRF_HEADER_NAME      = 'HTTP_X_CSRFTOKEN'
 
-SESSION_COOKIE_SAMESITE = 'None'
-SESSION_COOKIE_SECURE   = True
-CSRF_COOKIE_SAMESITE    = 'None'
-CSRF_COOKIE_SECURE      = True
+# Cookies marked Secure are silently dropped by the browser over plain HTTP.
+# In DEBUG (local dev, http://localhost) we need Secure=False or the session
+# cookie never gets stored and every request looks logged-out. In production
+# (HTTPS, cross-site frontend/backend) we want the stricter Secure+None pair.
+if DEBUG:
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    SESSION_COOKIE_SECURE   = False
+    CSRF_COOKIE_SAMESITE    = 'Lax'
+    CSRF_COOKIE_SECURE      = False
+else:
+    SESSION_COOKIE_SAMESITE = 'None'
+    SESSION_COOKIE_SECURE   = True
+    CSRF_COOKIE_SAMESITE    = 'None'
+    CSRF_COOKIE_SECURE      = True
+
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY    = False  # must be readable by JS to echo back as a header
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [],

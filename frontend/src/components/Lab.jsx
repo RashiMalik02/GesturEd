@@ -185,8 +185,9 @@ export default function Lab() {
   const canvasRef     = useRef(null);
   const offCanvasRef  = useRef(null);
   const wsReady       = useRef(false);
-  const frameTimerRef = useRef(null);
   const sendingRef    = useRef(false);
+  const lastSentRef   = useRef(0);
+  const pumpTimerRef  = useRef(null);
 
   // Refs so WS callbacks always read the latest value without stale closures.
   const reactionTypeRef = useRef(null);
@@ -239,18 +240,36 @@ export default function Lab() {
       ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
 
+      // ── Round-trip-paced frame pump ──────────────────────────────────────
+      // Sending on a blind fixed interval (the old approach) queues up frames
+      // whenever the server's hand-tracking pipeline takes longer than the
+      // interval to process one — latency snowballs as the backlog grows.
+      // Instead, each frame is only sent once the previous one's processed
+      // result has come back, so the pipeline runs exactly as fast as the
+      // round trip allows and never buffers a backlog. MIN_FRAME_GAP just
+      // caps it at ~30fps so a very fast round trip doesn't peg the CPU.
+      const MIN_FRAME_GAP = 33;
+
       function sendFrame() {
-        if (!wsReady.current || ws.readyState !== WebSocket.OPEN || sendingRef.current) return;
+        if (!wsReady.current || ws.readyState !== WebSocket.OPEN) return;
         sendingRef.current = true;
+        lastSentRef.current = performance.now();
         const ctx = off.getContext('2d');
         ctx.drawImage(video, 0, 0, FRAME_W, FRAME_H);
         off.toBlob((blob) => {
-          if (!blob) { sendingRef.current = false; return; }
+          if (!blob) { sendingRef.current = false; scheduleNextFrame(); return; }
           blob.arrayBuffer().then((buf) => {
             if (ws.readyState === WebSocket.OPEN) ws.send(buf);
-            sendingRef.current = false;
+            else sendingRef.current = false;
           });
-        }, 'image/jpeg', 0.5);
+        }, 'image/jpeg', 0.6);
+      }
+
+      function scheduleNextFrame() {
+        if (!wsReady.current) return;
+        const elapsed = performance.now() - lastSentRef.current;
+        const wait    = Math.max(0, MIN_FRAME_GAP - elapsed);
+        pumpTimerRef.current = setTimeout(sendFrame, wait);
       }
 
       ws.onopen = () => {
@@ -263,7 +282,7 @@ export default function Lab() {
         const ac = activeChemRef.current;
         if (ac) ws.send(JSON.stringify({ type: 'set_chemical', chemical_id: ac.id }));
 
-        frameTimerRef.current = setInterval(sendFrame, 66);
+        sendFrame();
       };
 
       ws.onmessage = (evt) => {
@@ -287,6 +306,8 @@ export default function Lab() {
             canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
             bitmap.close();
           }
+          sendingRef.current = false;
+          scheduleNextFrame();
         });
       };
 
@@ -301,9 +322,9 @@ export default function Lab() {
 
   const stopPipeline = useCallback(() => {
     wsReady.current = false;
-    if (frameTimerRef.current) { clearInterval(frameTimerRef.current); frameTimerRef.current = null; }
-    if (wsRef.current)         { wsRef.current.close(); wsRef.current = null; }
-    if (streamRef.current)     { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
+    if (pumpTimerRef.current) { clearTimeout(pumpTimerRef.current); pumpTimerRef.current = null; }
+    if (wsRef.current)        { wsRef.current.close(); wsRef.current = null; }
+    if (streamRef.current)    { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
   }, []);
 
   // ── Mount ───────────────────────────────────────────────────────────────────

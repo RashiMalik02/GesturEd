@@ -15,6 +15,7 @@ daphne==4.1.2
 dj-database-url==2.2.0
 Django==4.2.15
 django-cors-headers==4.9.0
+django-redis==5.4.0
 djangorestframework==3.16.1
 filelock==3.24.3
 flatbuffers==25.12.19
@@ -49,6 +50,7 @@ pycparser==3.0
 pyOpenSSL==25.3.0
 pyparsing==3.3.2
 python-dateutil==2.9.0.post0
+python-dotenv==1.0.1
 redis==7.2.1
 scipy==1.17.0
 sentencepiece==0.2.1

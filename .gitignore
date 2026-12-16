@@ -1,21 +1,28 @@
-# Created by https://www.toptal.com/developers/gitignore/api/opencv
-# Edit at https://www.toptal.com/developers/gitignore?templates=opencv
+# Python
+__pycache__/
+*.pyc
+*.so
+venv/
+backend/.venv/
+backend/db.sqlite3
+backend/staticfiles/
+backend/apu
 
-### OpenCV ###
-#OpenCV for Mac and Linux
-#build and release folders
+# Secrets — .env.example / .env.production.example are the committed templates
+.env
+backend/.env
+
+# Node — package-lock.json MUST be committed (npm ci on Vercel/Docker needs it)
+node_modules/
+frontend/dist/
+
+# OpenCV build artifacts
 */CMakeFiles
 */CMakeCache.txt
 */Makefile
 */cmake_install.cmake
+
+# OS / editor
 .DS_Store
-venv/
-opencv_modules/venv/
-opencv_modules/__pycache__/
-__pycache__/
-*.pyc
-*.so
-frontend/package-lock.json
-backend/apu
 .vscode/
-# End of https://www.toptal.com/developers/gitignore/api/opencv
+.idea/
