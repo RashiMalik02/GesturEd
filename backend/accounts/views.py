@@ -1,5 +1,4 @@
 # accounts/views.py
-# This file is inside your `accounts` app folder. REPLACE the existing accounts/views.py with this.
 
 import json
 from django.contrib.auth.models import User

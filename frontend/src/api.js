@@ -4,7 +4,7 @@ const api = axios.create({
     baseURL: import.meta.env.VITE_API_URL || '/api',
     withCredentials: true,
     headers: {
-        'ngrok-skip-browser-warning': 'true' // <--- ADD THIS LINE
+        'ngrok-skip-browser-warning': 'true' // skip ngrok's interstitial page when tunnelling a local demo
     }
 });
 
