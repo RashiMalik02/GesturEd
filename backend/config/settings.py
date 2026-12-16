@@ -151,6 +151,12 @@ USE_TZ        = True
 STATIC_URL  = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
+# Built React app (copied in by the root Dockerfile). WhiteNoise serves its
+# files from "/", and config/urls.py falls back to its index.html for SPA routes.
+FRONTEND_DIST = BASE_DIR / 'frontend_dist'
+if FRONTEND_DIST.exists():
+    WHITENOISE_ROOT = FRONTEND_DIST
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 STORAGES = {
@@ -170,11 +176,16 @@ _BASE_ORIGINS = [
 ]
 
 _frontend_url  = os.getenv('FRONTEND_URL', '')
+# Render sets this to the service's public https URL; when the frontend is
+# served by this same service, that is the only origin that matters.
+_render_url    = os.getenv('RENDER_EXTERNAL_URL', '')
 _extra_raw     = os.getenv('DJANGO_EXTRA_ORIGINS', '')
 _extra_origins = [o.strip() for o in _extra_raw.split(',') if o.strip()]
 
 _all_origins = _BASE_ORIGINS + (
     [_frontend_url] if _frontend_url else []
+) + (
+    [_render_url] if _render_url else []
 ) + _extra_origins
 
 CORS_ALLOWED_ORIGINS  = _all_origins
@@ -194,6 +205,9 @@ if DEBUG:
     CSRF_COOKIE_SAMESITE    = 'Lax'
     CSRF_COOKIE_SECURE      = False
 else:
+    # Render terminates TLS at its proxy; trust its X-Forwarded-Proto so Django
+    # knows the original request was https (secure cookies, CSRF origin check).
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
     SESSION_COOKIE_SAMESITE = 'None'
     SESSION_COOKIE_SECURE   = True
     CSRF_COOKIE_SAMESITE    = 'None'

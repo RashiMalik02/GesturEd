@@ -1,0 +1,14 @@
+**/.git
+**/.DS_Store
+**/node_modules
+**/__pycache__
+**/*.pyc
+frontend/dist
+backend/.venv
+backend/venv
+backend/staticfiles
+backend/db.sqlite3
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.production.example

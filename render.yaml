@@ -1,20 +1,22 @@
-# Render Blueprint — deploys the GesturEd backend (Django + Channels + mediapipe).
-# The frontend deploys separately on Vercel (see DEPLOYMENT.md).
+# Render Blueprint: GesturEd as a single web service.
 #
-# Plan choice matters for smoothness: mediapipe processes every video frame on
-# the CPU. "starter" (0.5 CPU) is workable for a single demo user; "standard"
-# (1 CPU) is recommended for a smooth ~20fps experience. "free" will crawl and
-# the instance sleeps after 15 min idle — fine only for kicking the tires.
+# The root Dockerfile builds the React app and bakes it into the Django image,
+# so one service serves the UI, the REST API (/api) and the WebSocket lab
+# (/ws/lab/) from the same origin.
+#
+# Plan: "free" spins down after 15 min idle (first visit takes ~1 min to wake)
+# and has a small CPU share, so the hand-tracking feed runs at a few fps.
+# "starter" or "standard" gives a much smoother live demo.
 
 services:
   - type: web
-    name: gestured-backend
+    name: gestured
     runtime: docker
-    rootDir: backend
     dockerfilePath: ./Dockerfile
-    plan: standard
-    # Pick the region closest to your demo audience — latency is round-trip
-    # per frame, so this directly affects smoothness.
+    dockerContext: .
+    plan: free
+    # Every frame makes a round trip to the server, so pick the region
+    # closest to the people using the demo.
     region: singapore
     healthCheckPath: /api/reactions/current/
     envVars:
@@ -22,9 +24,6 @@ services:
         generateValue: true
       - key: DEBUG
         value: "False"
-      # Set this to your real Vercel URL after the first frontend deploy.
-      - key: FRONTEND_URL
-        value: https://gestur-ed.vercel.app
       - key: REDIS_URL
         fromService:
           type: keyvalue
@@ -35,7 +34,7 @@ services:
           name: gestured-db
           property: connectionString
 
-  # Shared state + login rate-limit counters across workers.
+  # Shared lab state + login rate-limit counters.
   - type: keyvalue
     name: gestured-redis
     plan: free
@@ -44,7 +43,8 @@ services:
     ipAllowList: []  # only reachable from other Render services
 
 databases:
-  # Accounts persist here. SQLite inside the container is wiped every deploy.
+  # User accounts. (SQLite inside the container would be wiped on every deploy.)
+  # Note: Render's free Postgres expires after 30 days.
   - name: gestured-db
     plan: free
     region: singapore
