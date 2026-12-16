@@ -14,7 +14,7 @@ tube.is_pouring was True and is_reactive_pair returned True.  The consumer
 now matches that behaviour exactly: hit-detection is removed entirely and
 the reaction fires on the same two conditions that work in the demo.
 
-State-sync architecture (two-layer fix from previous session)
+State-sync architecture (two layers)
 --------------------------------------------------------------
 Layer 1 · WebSocket text messages (primary, zero cross-process risk)
     Frontend → consumer JSON:
@@ -54,7 +54,7 @@ from reaction_engine import (
     get_pour_coordinates,
     is_reactive_pair,           # check_hit intentionally NOT imported — see docstring
 )
-from .stream_state import state, CHEMICALS
+from .stream_state import state, CHEMICALS, is_locked_for, touch_heartbeat, release_if_owner
 
 
 class LabConsumer(AsyncWebsocketConsumer):
@@ -65,14 +65,15 @@ class LabConsumer(AsyncWebsocketConsumer):
         session     = self.scope.get("session")
         session_key = session.session_key if session else None
 
-        if state.get("running") and state.get("owner") is not None:
-            if session_key != state.get("owner"):
-                log.warning(
-                    "[CONNECT] Rejected — lab locked. owner=%s requester=%s",
-                    state.get("owner"), session_key,
-                )
-                await self.close(code=4403)
-                return
+        self.session_key = session_key
+
+        if is_locked_for(session_key):
+            log.warning(
+                "[CONNECT] Rejected — lab locked. owner=%s requester=%s",
+                state.get("owner"), session_key,
+            )
+            await self.close(code=4403)
+            return
 
         await self.accept()
 
@@ -99,6 +100,10 @@ class LabConsumer(AsyncWebsocketConsumer):
         )
 
     async def disconnect(self, close_code):
+        # Closing the socket (tab closed, navigated away, network lost) frees
+        # the lab immediately instead of waiting for the lock to time out.
+        release_if_owner(getattr(self, "session_key", None))
+
         log.info(
             "[DISCONNECT] code=%s  frames=%s  reaction_triggered=%s",
             close_code,
@@ -174,6 +179,8 @@ class LabConsumer(AsyncWebsocketConsumer):
             return
 
         self._frame_count += 1
+        if self._frame_count % 30 == 0:
+            touch_heartbeat(self.session_key)
         frame = cv2.flip(frame, 1)
 
         # Read chemical_type from per-connection state (set by WS text message).

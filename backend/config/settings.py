@@ -6,6 +6,14 @@ import os
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Load backend/.env into the environment (real env vars still take precedence).
+# Optional dependency — production platforms set env vars directly.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(BASE_DIR / '.env')
+except ImportError:
+    pass
+
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY')
 
 DEBUG = os.getenv('DEBUG', 'False') == 'True'
@@ -38,6 +46,7 @@ MIDDLEWARE = [
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
+    'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
@@ -142,6 +151,12 @@ USE_TZ        = True
 STATIC_URL  = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
+# Built React app (copied in by the root Dockerfile). WhiteNoise serves its
+# files from "/", and config/urls.py falls back to its index.html for SPA routes.
+FRONTEND_DIST = BASE_DIR / 'frontend_dist'
+if FRONTEND_DIST.exists():
+    WHITENOISE_ROOT = FRONTEND_DIST
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 STORAGES = {
@@ -161,11 +176,16 @@ _BASE_ORIGINS = [
 ]
 
 _frontend_url  = os.getenv('FRONTEND_URL', '')
+# Render sets this to the service's public https URL; when the frontend is
+# served by this same service, that is the only origin that matters.
+_render_url    = os.getenv('RENDER_EXTERNAL_URL', '')
 _extra_raw     = os.getenv('DJANGO_EXTRA_ORIGINS', '')
 _extra_origins = [o.strip() for o in _extra_raw.split(',') if o.strip()]
 
 _all_origins = _BASE_ORIGINS + (
     [_frontend_url] if _frontend_url else []
+) + (
+    [_render_url] if _render_url else []
 ) + _extra_origins
 
 CORS_ALLOWED_ORIGINS  = _all_origins
@@ -173,11 +193,28 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS    = list(default_headers) + ['ngrok-skip-browser-warning']
 
 CSRF_TRUSTED_ORIGINS = _all_origins
+CSRF_HEADER_NAME      = 'HTTP_X_CSRFTOKEN'
 
-SESSION_COOKIE_SAMESITE = 'None'
-SESSION_COOKIE_SECURE   = True
-CSRF_COOKIE_SAMESITE    = 'None'
-CSRF_COOKIE_SECURE      = True
+# Cookies marked Secure are silently dropped by the browser over plain HTTP.
+# In DEBUG (local dev, http://localhost) we need Secure=False or the session
+# cookie never gets stored and every request looks logged-out. In production
+# (HTTPS, cross-site frontend/backend) we want the stricter Secure+None pair.
+if DEBUG:
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    SESSION_COOKIE_SECURE   = False
+    CSRF_COOKIE_SAMESITE    = 'Lax'
+    CSRF_COOKIE_SECURE      = False
+else:
+    # Render terminates TLS at its proxy; trust its X-Forwarded-Proto so Django
+    # knows the original request was https (secure cookies, CSRF origin check).
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SESSION_COOKIE_SAMESITE = 'None'
+    SESSION_COOKIE_SECURE   = True
+    CSRF_COOKIE_SAMESITE    = 'None'
+    CSRF_COOKIE_SECURE      = True
+
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY    = False  # must be readable by JS to echo back as a header
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [],

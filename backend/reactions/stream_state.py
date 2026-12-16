@@ -146,6 +146,42 @@ def set_reaction(reaction_type: str) -> None:
     log.debug("[stream_state] Reaction type set → %s", reaction_type)
 
 
+def lock_is_stale() -> bool:
+    """True when the lab owner has gone silent for longer than HEARTBEAT_TIMEOUT."""
+    return time.time() - float(state.get("last_heartbeat") or 0) > HEARTBEAT_TIMEOUT
+
+
+def is_locked_for(session_key) -> bool:
+    """
+    True if another live session owns the lab.
+
+    A lock whose owner stopped sending heartbeats (tab closed, laptop slept,
+    network dropped) is treated as free, so one abandoned session can never
+    lock everyone else out of the lab.
+    """
+    owner = state.get("owner")
+    if not state.get("running") or owner is None or owner == session_key:
+        return False
+    if lock_is_stale():
+        log.info("[stream_state] Releasing stale lock held by %s", owner)
+        return False
+    return True
+
+
+def touch_heartbeat(session_key) -> None:
+    """Refresh the owner's heartbeat; ignored for anyone who isn't the owner."""
+    if session_key and session_key == state.get("owner"):
+        state["last_heartbeat"] = time.time()
+
+
+def release_if_owner(session_key) -> None:
+    """Free the lab lock when its owner disconnects (keeps the chosen reaction)."""
+    if session_key and session_key == state.get("owner"):
+        state["running"] = False
+        state["owner"] = None
+        log.debug("[stream_state] Lock released by owner %s", session_key)
+
+
 def reset_session() -> None:
     """Clear all transient lab state (called on stop)."""
     for key, default in _StateProxy._DEFAULTS.items():

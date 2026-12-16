@@ -134,6 +134,7 @@ const s = {
   wDot:          (c) => ({ width: '10px', height: '10px', borderRadius: '50%', background: c, opacity: 0.7 }),
   wTitle:        { marginLeft: 'auto', fontSize: '0.62rem', fontFamily: 'var(--mono)', color: 'var(--text-muted)', letterSpacing: '0.12em', textTransform: 'uppercase' },
   canvas:        { display: 'block', width: '100%', minHeight: '280px', background: '#000' },
+  notice:        { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '2rem', textAlign: 'center', color: 'var(--text-muted)', fontFamily: 'var(--mono)', fontSize: '0.85rem', lineHeight: 1.6, background: 'rgba(0,0,0,0.55)' },
 
   // Reaction hint panel — shown as soon as a chemical is selected
   hintPanel:     (color) => ({
@@ -185,8 +186,9 @@ export default function Lab() {
   const canvasRef     = useRef(null);
   const offCanvasRef  = useRef(null);
   const wsReady       = useRef(false);
-  const frameTimerRef = useRef(null);
   const sendingRef    = useRef(false);
+  const lastSentRef   = useRef(0);
+  const pumpTimerRef  = useRef(null);
 
   // Refs so WS callbacks always read the latest value without stale closures.
   const reactionTypeRef = useRef(null);
@@ -199,6 +201,8 @@ export default function Lab() {
   const [revealData,   setRevealData]   = useState(null);
   const [reactionType, setReactionType] = useState(null);
   const [wsStatus,     setWsStatus]     = useState('connecting');
+  // Plain-language explanation shown over the feed when the lab can't run yet.
+  const [notice,       setNotice]       = useState('Allow camera access in your browser to start the lab.');
 
   // Keep refs in sync with state.
   useEffect(() => { reactionTypeRef.current = reactionType; }, [reactionType]);
@@ -225,6 +229,7 @@ export default function Lab() {
         audio: false,
       });
       streamRef.current = stream;
+      setNotice('Connecting to the lab server…');
 
       const video = videoRef.current;
       video.srcObject = stream;
@@ -239,23 +244,42 @@ export default function Lab() {
       ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
 
+      // ── Round-trip-paced frame pump ──────────────────────────────────────
+      // Sending on a blind fixed interval (the old approach) queues up frames
+      // whenever the server's hand-tracking pipeline takes longer than the
+      // interval to process one — latency snowballs as the backlog grows.
+      // Instead, each frame is only sent once the previous one's processed
+      // result has come back, so the pipeline runs exactly as fast as the
+      // round trip allows and never buffers a backlog. MIN_FRAME_GAP just
+      // caps it at ~30fps so a very fast round trip doesn't peg the CPU.
+      const MIN_FRAME_GAP = 33;
+
       function sendFrame() {
-        if (!wsReady.current || ws.readyState !== WebSocket.OPEN || sendingRef.current) return;
+        if (!wsReady.current || ws.readyState !== WebSocket.OPEN) return;
         sendingRef.current = true;
+        lastSentRef.current = performance.now();
         const ctx = off.getContext('2d');
         ctx.drawImage(video, 0, 0, FRAME_W, FRAME_H);
         off.toBlob((blob) => {
-          if (!blob) { sendingRef.current = false; return; }
+          if (!blob) { sendingRef.current = false; scheduleNextFrame(); return; }
           blob.arrayBuffer().then((buf) => {
             if (ws.readyState === WebSocket.OPEN) ws.send(buf);
-            sendingRef.current = false;
+            else sendingRef.current = false;
           });
-        }, 'image/jpeg', 0.5);
+        }, 'image/jpeg', 0.6);
+      }
+
+      function scheduleNextFrame() {
+        if (!wsReady.current) return;
+        const elapsed = performance.now() - lastSentRef.current;
+        const wait    = Math.max(0, MIN_FRAME_GAP - elapsed);
+        pumpTimerRef.current = setTimeout(sendFrame, wait);
       }
 
       ws.onopen = () => {
         wsReady.current = true;
         setWsStatus('live');
+        setNotice(null);
 
         // Push current reaction type and chemical into the consumer immediately.
         const rt = reactionTypeRef.current;
@@ -263,7 +287,7 @@ export default function Lab() {
         const ac = activeChemRef.current;
         if (ac) ws.send(JSON.stringify({ type: 'set_chemical', chemical_id: ac.id }));
 
-        frameTimerRef.current = setInterval(sendFrame, 66);
+        sendFrame();
       };
 
       ws.onmessage = (evt) => {
@@ -287,23 +311,42 @@ export default function Lab() {
             canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
             bitmap.close();
           }
+          sendingRef.current = false;
+          scheduleNextFrame();
         });
       };
 
       ws.onerror = () => setWsStatus('error');
-      ws.onclose = () => { wsReady.current = false; setWsStatus('error'); };
+      ws.onclose = (evt) => {
+        wsReady.current = false;
+        setWsStatus('error');
+        if (evt.code === 4403) {
+          setNotice('The lab is in use by another student right now. Go back and try again in a few seconds.');
+        } else if (!stopCalled.current) {
+          setNotice('Lost connection to the lab server. Go back and start the experiment again.');
+        }
+      };
 
     } catch (err) {
       console.error('Camera / WebSocket error:', err);
       setWsStatus('error');
+      if (err?.name === 'NotAllowedError') {
+        setNotice('Camera access is blocked. Click the camera icon in the address bar, allow access, then reload this page.');
+      } else if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') {
+        setNotice('No webcam was found. Connect a camera and reload this page.');
+      } else if (err?.name === 'NotReadableError') {
+        setNotice('Your camera is being used by another app (Zoom, Meet, FaceTime…). Close it and reload.');
+      } else {
+        setNotice('Could not start the camera. Reload the page to try again.');
+      }
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stopPipeline = useCallback(() => {
     wsReady.current = false;
-    if (frameTimerRef.current) { clearInterval(frameTimerRef.current); frameTimerRef.current = null; }
-    if (wsRef.current)         { wsRef.current.close(); wsRef.current = null; }
-    if (streamRef.current)     { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
+    if (pumpTimerRef.current) { clearTimeout(pumpTimerRef.current); pumpTimerRef.current = null; }
+    if (wsRef.current)        { wsRef.current.close(); wsRef.current = null; }
+    if (streamRef.current)    { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
   }, []);
 
   // ── Mount ───────────────────────────────────────────────────────────────────
@@ -375,7 +418,7 @@ export default function Lab() {
   useEffect(() => {
     const onUnload = () =>
       navigator.sendBeacon(
-        '/api/reactions/stop/',
+        `${import.meta.env.VITE_API_URL || '/api'}/reactions/stop/`,
         new Blob([JSON.stringify({})], { type: 'application/json' }),
       );
     window.addEventListener('beforeunload', onUnload);
@@ -442,7 +485,12 @@ export default function Lab() {
             {activeId ? `// loaded: ${activeId}` : '// webcam feed — select a substance'}
           </span>
         </div>
-        <canvas ref={canvasRef} width={FRAME_W} height={FRAME_H} style={s.canvas} />
+        <div style={{ position: 'relative' }}>
+          <canvas ref={canvasRef} width={FRAME_W} height={FRAME_H} style={s.canvas} />
+          {notice && (
+            <div style={s.notice} role="status">{notice}</div>
+          )}
+        </div>
       </div>
 
       {/* ── Reaction hint panel ──────────────────────────────────────────────
